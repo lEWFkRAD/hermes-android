@@ -1,31 +1,38 @@
 #!/usr/bin/env bash
-# One-liner install for hermes-android plugin into hermes-agent v0.3.0+
+# One-liner install for the hermes-android plugin into Hermes Agent.
+#
+# Preferred on Hermes Agent 1.0+ (PM installs python_dependencies automatically):
+#   hermes plugins install https://github.com/lEWFkRAD/hermes-android --subdir hermes-android-plugin --enable
 #
 # Usage:
 #   curl -sSL https://raw.githubusercontent.com/lEWFkRAD/hermes-android/main/install.sh | bash
 #
 set -euo pipefail
 
-PLUGIN_DIR="$HOME/.hermes/plugins/hermes-android"
-REPO="https://github.com/raulvidis/hermes-android.git"
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+REPO_URL="${HERMES_ANDROID_REPO:-https://github.com/lEWFkRAD/hermes-android}"
+HERMES_HOME_DIR="${HERMES_HOME:-$HOME/.hermes}"
+PLUGIN_DIR="$HERMES_HOME_DIR/plugins/hermes-android"
 
 echo "Installing hermes-android plugin..."
 
+if command -v hermes >/dev/null 2>&1; then
+    hermes plugins install "$REPO_URL" --subdir hermes-android-plugin --enable
+    echo "✓ hermes-android plugin installed and enabled via Hermes PM."
+    echo "  Restart hermes-gateway, then run /plugins to verify."
+    exit 0
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
 # Clone just the plugin directory (shallow, single-branch)
-git clone --depth 1 --single-branch "$REPO" "$TMP_DIR" 2>/dev/null
+git clone --depth 1 --single-branch "${REPO_URL}.git" "$TMP_DIR" 2>/dev/null
 
 # Copy plugin into place
-mkdir -p "$HOME/.hermes/plugins"
+mkdir -p "$HERMES_HOME_DIR/plugins"
 rm -rf "$PLUGIN_DIR"
 cp -r "$TMP_DIR/hermes-android-plugin" "$PLUGIN_DIR"
 
-# Install Python dependency (aiohttp) if missing
-if ! python3 -c "import aiohttp" 2>/dev/null; then
-    echo "Installing aiohttp..."
-    pip install aiohttp 2>/dev/null || pip3 install aiohttp 2>/dev/null || echo "Warning: could not install aiohttp — install it manually"
-fi
-
-echo "✓ hermes-android plugin installed to $PLUGIN_DIR"
-echo "  Restart hermes-gateway, then run /plugins to verify."
+echo "✓ hermes-android plugin copied to $PLUGIN_DIR"
+echo "  Run 'hermes plugins enable hermes-android' (Hermes PM installs declared Python dependencies automatically)."
+echo "  Then restart hermes-gateway and run /plugins to verify."

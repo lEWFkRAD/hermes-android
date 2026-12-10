@@ -27,23 +27,24 @@ This repo contains **two components**:
 | Component | Path | Language | Purpose |
 |-----------|------|----------|---------|
 | **Android bridge app** | `hermes-android-bridge/` | Kotlin | Runs on the phone. Connects to server via WebSocket, executes commands via AccessibilityService |
-| **Python toolset** | `tools/`, `tests/` | Python | Runs on the server. 49 `android_*` tools + WebSocket relay. Also lives in [hermes-agent](https://github.com/NousResearch/hermes-agent) as the production copy |
+| **Python toolset** | `tools/`, `tests/` | Python | Runs on the server. 50 `android_*` tools + WebSocket relay. Also lives in [hermes-agent](https://github.com/NousResearch/hermes-agent) as the production copy |
 
 > **Note:** The Python code exists here for standalone development and testing (`pip install -e .`, `pytest`). The production copy is in the hermes-agent repo. The Android app does not use or depend on the Python files.
 
-## Install as hermes-agent plugin (hermes-agent v0.3.0+)
+## Install as hermes-agent plugin (Hermes Agent 1.0+)
 
+Recommended (Hermes PM automatically installs `requests` and `aiohttp` from `plugin.yaml`):
+
+```bash
+hermes plugins install https://github.com/lEWFkRAD/hermes-android --subdir hermes-android-plugin --enable
+```
+
+Or via `install.sh` (uses `hermes plugins install` when available):
 ```bash
 curl -sSL https://raw.githubusercontent.com/lEWFkRAD/hermes-android/main/install.sh | bash
 ```
 
-Or manually:
-```bash
-mkdir -p ~/.hermes/plugins
-cp -r hermes-android-plugin ~/.hermes/plugins/hermes-android
-```
-
-Restart hermes — run `/plugins` to verify. Should show: `✓ hermes-android v0.5.1 (49 tools)`
+Restart hermes — run `/plugins` to verify. Should show: `✓ hermes-android v0.5.2 (50 tools)`
 
 ## Quick Start
 
