@@ -7,7 +7,7 @@ read_when:
 
 # Configuration
 
-Config lives in `~/.hermes/.env` (only needed for direct USB/LAN; relay mode is the default and needs none).
+Credentials and connection settings are read through Hermes's profile-scoped secret store (`agent.secret_scope.get_secret`, backed by the active profile's `.env` or secret source — only needed for direct USB/LAN; relay mode is the default and needs none).
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

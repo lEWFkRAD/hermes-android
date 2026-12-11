@@ -1,5 +1,70 @@
 name: hermes-android
-version: 0.5.1
+version: 0.5.2
 description: "Remote Android control and user-authorized USB/OTG peripheral access through Hermes Bridge"
 author: raulvidis
+requires_hermes: ">=0.23.0"
 requires_env: []
+optional_env:
+  - name: ANDROID_BRIDGE_TOKEN
+    description: Pairing code shared with the Hermes Bridge Android app
+    secret: true
+  - name: ANDROID_BRIDGE_URL
+    description: Relay or direct phone bridge URL (default http://localhost:8766)
+  - name: ANDROID_RELAY_PORT
+    description: Local WebSocket relay listen port (default 8766)
+  - name: ANDROID_BRIDGE_TIMEOUT
+    description: HTTP request timeout in seconds (default 30)
+python_dependencies:
+  - "requests>=2.28.0,<3"
+  - "aiohttp>=3.9.0,<4"
+provides_tools:
+  - android_broadcast
+  - android_call
+  - android_clipboard_read
+  - android_clipboard_write
+  - android_current_app
+  - android_describe_node
+  - android_diff_screen
+  - android_drag
+  - android_event_stream
+  - android_events
+  - android_find_nodes
+  - android_get_apps
+  - android_location
+  - android_long_press
+  - android_macro
+  - android_media
+  - android_mic_fetch
+  - android_mic_record
+  - android_mic_status
+  - android_mic_stop
+  - android_notifications
+  - android_open_app
+  - android_pinch
+  - android_ping
+  - android_press_key
+  - android_read_screen
+  - android_read_widgets
+  - android_screen_hash
+  - android_screen_record
+  - android_screenshot
+  - android_scroll
+  - android_search_contacts
+  - android_send_intent
+  - android_send_sms
+  - android_setup
+  - android_shell
+  - android_speak
+  - android_speak_stop
+  - android_swipe
+  - android_tap
+  - android_tap_text
+  - android_type
+  - android_usb_authorize
+  - android_usb_bulk_transfer
+  - android_usb_connect
+  - android_usb_connections
+  - android_usb_control_transfer
+  - android_usb_devices
+  - android_usb_disconnect
+  - android_wait

@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import time
+from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
@@ -30,43 +31,56 @@ import requests
 # by setting ANDROID_BRIDGE_URL to the phone's IP.
 
 
-_ENV_FILE_CACHE: Optional[dict] = None
-
-
-def _env_file_vars() -> dict:
-    """Parse ~/.hermes/.env once, cached.
-
-    The gateway process does not always export every .env var into os.environ
-    (it loads .env for its own config but the plugin runs in a context where
-    ANDROID_BRIDGE_TOKEN may be missing).  Fall back to reading the file
-    directly so auth works regardless of how the process was started.
-    """
-    global _ENV_FILE_CACHE
-    if _ENV_FILE_CACHE is not None:
-        return _ENV_FILE_CACHE
-    _ENV_FILE_CACHE = {}
-    env_path = os.path.join(
-        os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes")), ".env"
-    )
+def _hermes_home() -> Path:
+    """Resolve the active Hermes home directory via Hermes 1.0's public API."""
     try:
-        with open(env_path, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, value = line.partition("=")
-                _ENV_FILE_CACHE[key.strip()] = value.strip().strip('"').strip("'")
+        from hermes_constants import get_hermes_home
+
+        return Path(get_hermes_home())
+    except ImportError:
+        env_home = os.environ.get("HERMES_HOME", "").strip()
+        if env_home:
+            return Path(env_home).expanduser()
+        if os.name == "nt":
+            local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+            base = Path(local_appdata) if local_appdata else Path.home() / "AppData" / "Local"
+            return base / "hermes"
+        return Path.home() / ".hermes"
+
+
+def _plugin_data_dir() -> Optional[Path]:
+    """Return durable Hermes 1.0 plugin storage (<hermes_home>/plugin-data/hermes-android/)."""
+    try:
+        from plugins.plugin_storage import plugin_data_dir
+
+        return Path(plugin_data_dir("hermes-android"))
     except Exception:
-        pass
-    return _ENV_FILE_CACHE
+        return None
+
+
+def _media_dir() -> Optional[str]:
+    """Return profile-scoped media directory inside Hermes, or None (system temp) standalone."""
+    data_dir = _plugin_data_dir()
+    if data_dir is None:
+        return None
+    media = data_dir / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    return str(media)
 
 
 def _env(key: str) -> Optional[str]:
-    """os.environ first, then ~/.hermes/.env as a fallback."""
-    val = os.getenv(key)
-    if val:
-        return val
-    return _env_file_vars().get(key)
+    """Read a profile-scoped credential via agent.secret_scope (Catalog Rule 11).
+
+    Falls back to os.environ only when running standalone outside Hermes.
+    Never reads .env files directly.
+    """
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:
+        val = os.getenv(key)
+        return val if val else None
+    val = get_secret(key)
+    return val if val else None
 
 
 def _bridge_url() -> str:
@@ -79,11 +93,11 @@ def _bridge_token() -> Optional[str]:
 
 
 def _relay_port() -> int:
-    return int(os.getenv("ANDROID_RELAY_PORT", "8766"))
+    return int(_env("ANDROID_RELAY_PORT") or "8766")
 
 
 def _timeout() -> float:
-    return float(os.getenv("ANDROID_BRIDGE_TIMEOUT", "30"))
+    return float(_env("ANDROID_BRIDGE_TIMEOUT") or "30")
 
 
 def _auth_headers() -> dict:
@@ -336,10 +350,10 @@ def android_screenshot() -> str:
         if not img_b64:
             return json.dumps({"error": "No image data returned"})
 
-        # Save to temp file
+        # Save to profile-scoped media dir (or system temp standalone)
         img_bytes = base64.b64decode(img_b64)
         tmp = tempfile.NamedTemporaryFile(
-            suffix=".jpg", prefix="android_screenshot_", delete=False
+            suffix=".jpg", prefix="android_screenshot_", dir=_media_dir(), delete=False
         )
         tmp.write(img_bytes)
         tmp.close()
@@ -679,7 +693,7 @@ def android_screen_record(duration_ms: int = 5000) -> str:
             if video_b64:
                 video_bytes = base64.b64decode(video_b64)
                 tmp = tempfile.NamedTemporaryFile(
-                    suffix=".mp4", prefix="android_record_", delete=False
+                    suffix=".mp4", prefix="android_record_", dir=_media_dir(), delete=False
                 )
                 tmp.write(video_bytes)
                 tmp.close()
@@ -755,6 +769,7 @@ def android_mic_fetch(remote_path: str = "") -> str:
             with tempfile.NamedTemporaryFile(
                 suffix=".wav",
                 prefix="android_mic_",
+                dir=_media_dir(),
                 delete=False,
             ) as output:
                 temp_path = output.name
@@ -1079,26 +1094,24 @@ def android_setup(pairing_code: str) -> str:
         port = _relay_port()
         public_ip = _get_public_ip()
 
-        # Save config to ~/.hermes/.env
+        # Persist via Hermes's public config API (honors active profile / HERMES_HOME).
+        # Never write raw secrets directly into .env files (Catalog Rule 11).
         relay_url = f"http://localhost:{port}"
+        persisted = False
         try:
             from hermes_cli.config import save_env_value
 
             save_env_value("ANDROID_BRIDGE_URL", relay_url)
             save_env_value("ANDROID_BRIDGE_TOKEN", pairing_code)
             save_env_value("ANDROID_RELAY_PORT", str(port))
+            persisted = True
         except ImportError:
-            from pathlib import Path
+            # Standalone execution outside Hermes: keep values in the current process only.
+            pass
 
-            env_path = Path.home() / ".hermes" / ".env"
-            env_path.parent.mkdir(parents=True, exist_ok=True)
-            _update_env_file(env_path, "ANDROID_BRIDGE_URL", relay_url)
-            _update_env_file(env_path, "ANDROID_BRIDGE_TOKEN", pairing_code)
-            _update_env_file(env_path, "ANDROID_RELAY_PORT", str(port))
-
-        # Update current process env
-        os.environ["ANDROID_BRIDGE_URL"] = relay_url
-        os.environ["ANDROID_BRIDGE_TOKEN"] = pairing_code
+        if not persisted:
+            os.environ["ANDROID_BRIDGE_URL"] = relay_url
+            os.environ["ANDROID_BRIDGE_TOKEN"] = pairing_code
 
         # Start the relay server
         try:
@@ -1146,29 +1159,6 @@ def android_setup(pairing_code: str) -> str:
 
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)})
-
-
-def _update_env_file(env_path, key: str, value: str):
-    """Simple .env file updater (fallback when hermes_cli.config not available)."""
-    lines = []
-    if env_path.exists():
-        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines(True)
-    found = False
-    for i, line in enumerate(lines):
-        if line.strip().startswith(f"{key}="):
-            lines[i] = f"{key}={value}\n"
-            found = True
-            break
-    if not found:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines.append(f"{key}={value}\n")
-    env_path.write_text("".join(lines), encoding="utf-8")
-    # Restrict permissions: .env may contain the pairing token (full device access).
-    try:
-        env_path.chmod(0o600)
-    except OSError:
-        pass
 
 
 # ── Schema definitions ─────────────────────────────────────────────────────────

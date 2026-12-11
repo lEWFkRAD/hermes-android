@@ -1,8 +1,9 @@
 """
-hermes-android plugin — registers 49 android_* tools through the hermes-agent
+hermes-android plugin — registers 50 android_* tools through the hermes-agent
 plugin system.
 
-Drop this folder into ~/.hermes/plugins/hermes-android and restart hermes.
+Install with:
+  hermes plugins install https://github.com/lEWFkRAD/hermes-android --subdir hermes-android-plugin --enable
 """
 
 from pathlib import Path

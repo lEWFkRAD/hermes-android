@@ -380,55 +380,121 @@ class TestCurrentApp:
 class TestSetup:
     @responses.activate
     def test_setup_saves_config(self, monkeypatch, tmp_path):
-        """android_setup saves pairing code and sets env vars."""
+        """android_setup saves pairing code via Hermes config API or session env (never writes raw .env)."""
+        import sys
+
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+        monkeypatch.setitem(sys.modules, "hermes_cli", None)
+        monkeypatch.setitem(sys.modules, "hermes_cli.config", None)
         monkeypatch.setattr("tools.android_tool._get_public_ip", lambda: "1.2.3.4")
         monkeypatch.setattr("tools.android_relay.start_relay", lambda **kwargs: None)
         monkeypatch.setattr("tools.android_relay.is_phone_connected", lambda: False)
-        json.loads(android_setup("ABC123"))
+        result = json.loads(android_setup("ABC123"))
+        assert result["status"] == "ok"
         assert os.environ.get("ANDROID_BRIDGE_TOKEN") == "ABC123"
         assert "localhost" in os.environ.get("ANDROID_BRIDGE_URL", "")
+        assert not (tmp_path / ".hermes" / ".env").exists()
+
+    @responses.activate
+    def test_setup_uses_hermes_config_save_env_value_when_available(self, monkeypatch):
+        """Inside Hermes, android_setup persists credentials via hermes_cli.config.save_env_value."""
+        import sys
+        import types
+
+        saved = {}
+        fake_cli = types.ModuleType("hermes_cli")
+        fake_cli.__path__ = []
+        fake_cfg = types.ModuleType("hermes_cli.config")
+        fake_cfg.save_env_value = lambda k, v: saved.__setitem__(k, v)
+        monkeypatch.setitem(sys.modules, "hermes_cli", fake_cli)
+        monkeypatch.setitem(sys.modules, "hermes_cli.config", fake_cfg)
+        monkeypatch.setattr("tools.android_tool._get_public_ip", lambda: "1.2.3.4")
+        monkeypatch.setattr("tools.android_relay.start_relay", lambda **kwargs: None)
+        monkeypatch.setattr("tools.android_relay.is_phone_connected", lambda: False)
+
+        result = json.loads(android_setup("XYZ789"))
+        assert result["status"] == "ok"
+        assert saved["ANDROID_BRIDGE_TOKEN"] == "XYZ789"
+        assert saved["ANDROID_BRIDGE_URL"] == "http://localhost:8766"
+        assert saved["ANDROID_RELAY_PORT"] == "8766"
 
 
-class TestEnvFileFallback:
-    """The gateway process may lack ANDROID_* vars in os.environ even though
-    they exist in ~/.hermes/.env.  _bridge_token/_bridge_url must fall back to
-    reading the .env file so the relay still authenticates."""
+class TestSecretScopeResolution:
+    """Catalog Rule 11: read credentials via agent.secret_scope.get_secret(),
+    falling back to os.environ only when running standalone outside Hermes,
+    and never reading ~/.hermes/.env directly."""
 
-    def test_token_from_env_file_when_os_environ_empty(self, monkeypatch, tmp_path):
+    def test_reads_credentials_from_hermes_secret_scope(self, monkeypatch):
+        import sys
+        import types
         from tools import android_tool
 
         monkeypatch.delenv("ANDROID_BRIDGE_TOKEN", raising=False)
         monkeypatch.delenv("ANDROID_BRIDGE_URL", raising=False)
-        monkeypatch.setattr(android_tool, "_ENV_FILE_CACHE", None)
 
-        env_file = tmp_path / ".env"
-        env_file.write_text("ANDROID_BRIDGE_TOKEN=SECRET123\nANDROID_BRIDGE_URL=http://1.2.3.4:8766\n")
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        secrets = {
+            "ANDROID_BRIDGE_TOKEN": "SCOPED_TOKEN",
+            "ANDROID_BRIDGE_URL": "http://10.0.0.5:8766",
+            "ANDROID_RELAY_PORT": "9001",
+            "ANDROID_BRIDGE_TIMEOUT": "12",
+        }
+        fake_agent = types.ModuleType("agent")
+        fake_agent.__path__ = []
+        fake_scope = types.ModuleType("agent.secret_scope")
+        fake_scope.get_secret = lambda key, default=None: secrets.get(key, default)
+        monkeypatch.setitem(sys.modules, "agent", fake_agent)
+        monkeypatch.setitem(sys.modules, "agent.secret_scope", fake_scope)
 
-        assert android_tool._bridge_token() == "SECRET123"
-        assert android_tool._bridge_url() == "http://1.2.3.4:8766"
+        assert android_tool._bridge_token() == "SCOPED_TOKEN"
+        assert android_tool._bridge_url() == "http://10.0.0.5:8766"
+        assert android_tool._relay_port() == 9001
+        assert android_tool._timeout() == 12.0
 
-    def test_os_environ_wins_over_env_file(self, monkeypatch, tmp_path):
+    def test_standalone_falls_back_to_os_environ_without_reading_dotenv(self, monkeypatch, tmp_path):
+        import sys
         from tools import android_tool
 
-        monkeypatch.setenv("ANDROID_BRIDGE_TOKEN", "FROM_ENV")
-        monkeypatch.setattr(android_tool, "_ENV_FILE_CACHE", None)
-        env_file = tmp_path / ".env"
-        env_file.write_text("ANDROID_BRIDGE_TOKEN=FROM_FILE\n")
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
-
-        assert android_tool._bridge_token() == "FROM_ENV"
-
-    def test_missing_env_file_returns_none(self, monkeypatch, tmp_path):
-        from tools import android_tool
-
+        monkeypatch.setitem(sys.modules, "agent", None)
+        monkeypatch.setitem(sys.modules, "agent.secret_scope", None)
         monkeypatch.delenv("ANDROID_BRIDGE_TOKEN", raising=False)
-        monkeypatch.setattr(android_tool, "_ENV_FILE_CACHE", None)
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "nonexistent"))
+        monkeypatch.delenv("ANDROID_BRIDGE_URL", raising=False)
 
+        env_file = tmp_path / ".env"
+        env_file.write_text("ANDROID_BRIDGE_TOKEN=FROM_DOTENV\nANDROID_BRIDGE_URL=http://1.2.3.4:8766\n")
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+
+        # Must NOT read .env directly (Catalog Rule 11)
         assert android_tool._bridge_token() is None
         assert android_tool._bridge_url() == "http://localhost:8766"
+
+        # Standalone os.environ fallback works
+        monkeypatch.setenv("ANDROID_BRIDGE_TOKEN", "FROM_ENV")
+        assert android_tool._bridge_token() == "FROM_ENV"
+
+    def test_plugin_manifest_declares_all_50_tools_and_plugin_data_dir(self, monkeypatch, tmp_path):
+        import re
+        import sys
+        import types
+        from tools import android_tool
+
+        manifest_text = (Path(__file__).parents[1] / "hermes-android-plugin" / "plugin.yaml").read_text(
+            encoding="utf-8"
+        )
+        declared = set(re.findall(r"^\s*-\s+(android_[a-z0-9_]+)\s*$", manifest_text, flags=re.MULTILINE))
+        assert declared == set(_SCHEMAS.keys())
+        assert len(declared) == 50
+
+        fake_plugins = types.ModuleType("plugins")
+        fake_plugins.__path__ = []
+        fake_storage = types.ModuleType("plugins.plugin_storage")
+        data_root = tmp_path / "plugin-data" / "hermes-android"
+        data_root.mkdir(parents=True)
+        fake_storage.plugin_data_dir = lambda name: data_root
+        monkeypatch.setitem(sys.modules, "plugins", fake_plugins)
+        monkeypatch.setitem(sys.modules, "plugins.plugin_storage", fake_storage)
+
+        assert android_tool._plugin_data_dir() == data_root
+        assert android_tool._media_dir() == str(data_root / "media")
 
 
 class TestClipboardRead:

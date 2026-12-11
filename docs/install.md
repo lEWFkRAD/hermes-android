@@ -8,26 +8,27 @@ read_when:
 
 # Install
 
-## Plugin (hermes-agent v0.3.0+)
+## Plugin (Hermes Agent 1.0+)
 
-One-liner (`install.sh`):
+Recommended (Hermes PM installs the plugin's declared `python_dependencies` automatically into the managed environment — no manual `pip install` required):
+
+```bash
+hermes plugins install https://github.com/lEWFkRAD/hermes-android --subdir hermes-android-plugin --enable
+```
+
+Helper script (`install.sh`, delegates to `hermes plugins install` when `hermes` is on `PATH`):
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/lEWFkRAD/hermes-android/main/install.sh | bash
 ```
 
-What it does:
-1. Shallow-clones the repo to a temp dir.
-2. Copies `hermes-android-plugin/` → `~/.hermes/plugins/hermes-android`.
-3. Installs `aiohttp` if missing (`pip`/`pip3`).
-4. Cleans up the temp dir.
+Then restart `hermes-gateway` and run `/plugins` (or `hermes plugins list`) to verify — should show `✓ hermes-android v0.5.2 (50 tools)`.
 
-Then restart hermes-gateway and run `/plugins` to verify — should show `✓ hermes-android v0.5.1 (49 tools)`.
-
-Manual alternative:
+Manual alternative (then run `hermes plugins enable hermes-android` so Hermes PM provisions declared dependencies):
 ```bash
-mkdir -p ~/.hermes/plugins
-cp -r hermes-android-plugin ~/.hermes/plugins/hermes-android
+mkdir -p "${HERMES_HOME:-$HOME/.hermes}/plugins"
+cp -r hermes-android-plugin "${HERMES_HOME:-$HOME/.hermes}/plugins/hermes-android"
+hermes plugins enable hermes-android
 ```
 
 ## Bridge APK
